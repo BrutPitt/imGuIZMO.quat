@@ -783,7 +783,11 @@ bool imguiGizmo::drawFunc(const char* label, float size)
             const float a_max = (IM_PI * 1.5f) * ((float)nSegments) / (float)nSegments;
             draw_list->PathClear();
             draw_list->PathArcTo(center, radius - 0.5f, 0.0f, a_max, nSegments);
+#if IMGUI_VERSION_NUM < 19276
             draw_list->PathStroke(color, false, thickness);
+#else
+            draw_list->PathStroke(color, thickness, 0);
+#endif
             if(squareSize>150) { // if big enough draw also arrowhead
                 const float lenLine = radius*.33f;
                 const float thickRadius = radius - thickness*.5;
