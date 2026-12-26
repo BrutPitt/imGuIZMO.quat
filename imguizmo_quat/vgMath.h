@@ -25,6 +25,11 @@
     #include <cstdint>
     #include <assert.h>
     #include <limits>
+#if defined(__AVX__)
+    #include <immintrin.h>
+#elif defined(__SSE2__)
+    #include <emmintrin.h>
+#endif
 
     #define VGM_NAMESPACE vgm
 
@@ -70,6 +75,220 @@
     #endif
 
 namespace vgm {
+#if defined(__SSE2__)
+namespace detail {
+
+inline void mul_mat4_f64(const double* a, const double* b, double* out) {
+#if defined(__AVX__)
+    const __m256d c0 = _mm256_loadu_pd(a + 0);
+    const __m256d c1 = _mm256_loadu_pd(a + 4);
+    const __m256d c2 = _mm256_loadu_pd(a + 8);
+    const __m256d c3 = _mm256_loadu_pd(a + 12);
+    for (int col = 0; col < 4; ++col) {
+        const double* bc = b + col * 4;
+        __m256d r = _mm256_mul_pd(c0, _mm256_set1_pd(bc[0]));
+        r = _mm256_add_pd(r, _mm256_mul_pd(c1, _mm256_set1_pd(bc[1])));
+        r = _mm256_add_pd(r, _mm256_mul_pd(c2, _mm256_set1_pd(bc[2])));
+        r = _mm256_add_pd(r, _mm256_mul_pd(c3, _mm256_set1_pd(bc[3])));
+        _mm256_storeu_pd(out + col * 4, r);
+    }
+#else
+    const __m128d c0l = _mm_loadu_pd(a + 0),  c0h = _mm_loadu_pd(a + 2);
+    const __m128d c1l = _mm_loadu_pd(a + 4),  c1h = _mm_loadu_pd(a + 6);
+    const __m128d c2l = _mm_loadu_pd(a + 8),  c2h = _mm_loadu_pd(a + 10);
+    const __m128d c3l = _mm_loadu_pd(a + 12), c3h = _mm_loadu_pd(a + 14);
+    for (int col = 0; col < 4; ++col) {
+        const double* bc = b + col * 4;
+        const __m128d b0 = _mm_set1_pd(bc[0]);
+        const __m128d b1 = _mm_set1_pd(bc[1]);
+        const __m128d b2 = _mm_set1_pd(bc[2]);
+        const __m128d b3 = _mm_set1_pd(bc[3]);
+        __m128d rl = _mm_add_pd(_mm_add_pd(_mm_add_pd(_mm_mul_pd(c0l, b0), _mm_mul_pd(c1l, b1)), _mm_mul_pd(c2l, b2)), _mm_mul_pd(c3l, b3));
+        __m128d rh = _mm_add_pd(_mm_add_pd(_mm_add_pd(_mm_mul_pd(c0h, b0), _mm_mul_pd(c1h, b1)), _mm_mul_pd(c2h, b2)), _mm_mul_pd(c3h, b3));
+        _mm_storeu_pd(out + col * 4 + 0, rl);
+        _mm_storeu_pd(out + col * 4 + 2, rh);
+    }
+#endif
+}
+
+inline void inverse_mat4_f32(const float* m, float* out) {
+    __m128 r0 = _mm_loadu_ps(m + 0);
+    __m128 r1 = _mm_loadu_ps(m + 4);
+    __m128 r2 = _mm_loadu_ps(m + 8);
+    __m128 r3 = _mm_loadu_ps(m + 12);
+    _MM_TRANSPOSE4_PS(r0, r1, r2, r3);
+
+    const __m128 a0 = _mm_shuffle_ps(r0, r0, _MM_SHUFFLE(1, 1, 2, 2));
+    const __m128 b0 = _mm_shuffle_ps(r0, r0, _MM_SHUFFLE(2, 3, 3, 3));
+    const __m128 v0 = _mm_shuffle_ps(r0, r0, _MM_SHUFFLE(0, 0, 0, 1));
+
+    const __m128 a1 = _mm_shuffle_ps(r1, r1, _MM_SHUFFLE(1, 1, 2, 2));
+    const __m128 b1 = _mm_shuffle_ps(r1, r1, _MM_SHUFFLE(2, 3, 3, 3));
+    const __m128 v1 = _mm_shuffle_ps(r1, r1, _MM_SHUFFLE(0, 0, 0, 1));
+
+    const __m128 a2 = _mm_shuffle_ps(r2, r2, _MM_SHUFFLE(1, 1, 2, 2));
+    const __m128 b2 = _mm_shuffle_ps(r2, r2, _MM_SHUFFLE(2, 3, 3, 3));
+    const __m128 v2 = _mm_shuffle_ps(r2, r2, _MM_SHUFFLE(0, 0, 0, 1));
+
+    const __m128 a3 = _mm_shuffle_ps(r3, r3, _MM_SHUFFLE(1, 1, 2, 2));
+    const __m128 b3 = _mm_shuffle_ps(r3, r3, _MM_SHUFFLE(2, 3, 3, 3));
+    const __m128 v3 = _mm_shuffle_ps(r3, r3, _MM_SHUFFLE(0, 0, 0, 1));
+
+    const __m128 f0 = _mm_sub_ps(_mm_mul_ps(a2, b3), _mm_mul_ps(b2, a3));
+    const __m128 f1 = _mm_sub_ps(_mm_mul_ps(a1, b3), _mm_mul_ps(b1, a3));
+    const __m128 f2 = _mm_sub_ps(_mm_mul_ps(a1, b2), _mm_mul_ps(b1, a2));
+    const __m128 f3 = _mm_sub_ps(_mm_mul_ps(a0, b3), _mm_mul_ps(b0, a3));
+    const __m128 f4 = _mm_sub_ps(_mm_mul_ps(a0, b2), _mm_mul_ps(b0, a2));
+    const __m128 f5 = _mm_sub_ps(_mm_mul_ps(a0, b1), _mm_mul_ps(b0, a1));
+
+    const __m128 signA = _mm_set_ps(-1.0f,  1.0f, -1.0f,  1.0f);
+    const __m128 signB = _mm_set_ps( 1.0f, -1.0f,  1.0f, -1.0f);
+
+    const __m128 inv0 = _mm_mul_ps(_mm_add_ps(_mm_sub_ps(_mm_mul_ps(v1, f0), _mm_mul_ps(v2, f1)), _mm_mul_ps(v3, f2)), signA);
+    const __m128 inv1 = _mm_mul_ps(_mm_add_ps(_mm_sub_ps(_mm_mul_ps(v0, f0), _mm_mul_ps(v2, f3)), _mm_mul_ps(v3, f4)), signB);
+    const __m128 inv2 = _mm_mul_ps(_mm_add_ps(_mm_sub_ps(_mm_mul_ps(v0, f1), _mm_mul_ps(v1, f3)), _mm_mul_ps(v3, f5)), signA);
+    const __m128 inv3 = _mm_mul_ps(_mm_add_ps(_mm_sub_ps(_mm_mul_ps(v0, f2), _mm_mul_ps(v1, f4)), _mm_mul_ps(v2, f5)), signB);
+
+    const float det = m[0] * _mm_cvtss_f32(inv0)
+                    + m[1] * _mm_cvtss_f32(inv1)
+                    + m[2] * _mm_cvtss_f32(inv2)
+                    + m[3] * _mm_cvtss_f32(inv3);
+    const __m128 invDet = _mm_set1_ps(1.0f / det);
+
+    _mm_storeu_ps(out + 0,  _mm_mul_ps(inv0, invDet));
+    _mm_storeu_ps(out + 4,  _mm_mul_ps(inv1, invDet));
+    _mm_storeu_ps(out + 8,  _mm_mul_ps(inv2, invDet));
+    _mm_storeu_ps(out + 12, _mm_mul_ps(inv3, invDet));
+}
+
+inline void inverse_mat4_f64(const double* m, double* out) {
+#if defined(__AVX__)
+    const __m256d c0 = _mm256_loadu_pd(m + 0);
+    const __m256d c1 = _mm256_loadu_pd(m + 4);
+    const __m256d c2 = _mm256_loadu_pd(m + 8);
+    const __m256d c3 = _mm256_loadu_pd(m + 12);
+
+    const __m256d t0 = _mm256_unpacklo_pd(c0, c1);
+    const __m256d t1 = _mm256_unpackhi_pd(c0, c1);
+    const __m256d t2 = _mm256_unpacklo_pd(c2, c3);
+    const __m256d t3 = _mm256_unpackhi_pd(c2, c3);
+    const __m256d r0 = _mm256_permute2f128_pd(t0, t2, 0x20);
+    const __m256d r1 = _mm256_permute2f128_pd(t1, t3, 0x20);
+    const __m256d r2 = _mm256_permute2f128_pd(t0, t2, 0x31);
+    const __m256d r3 = _mm256_permute2f128_pd(t1, t3, 0x31);
+
+    const __m256d a0 = _mm256_permute_pd(_mm256_permute2f128_pd(r0, r0, 0x01), 0xC);
+    const __m256d b0 = _mm256_permute_pd(_mm256_permute2f128_pd(r0, r0, 0x11), 0x7);
+    const __m256d v0 = _mm256_permute_pd(_mm256_permute2f128_pd(r0, r0, 0x00), 0x1);
+
+    const __m256d a1 = _mm256_permute_pd(_mm256_permute2f128_pd(r1, r1, 0x01), 0xC);
+    const __m256d b1 = _mm256_permute_pd(_mm256_permute2f128_pd(r1, r1, 0x11), 0x7);
+    const __m256d v1 = _mm256_permute_pd(_mm256_permute2f128_pd(r1, r1, 0x00), 0x1);
+
+    const __m256d a2 = _mm256_permute_pd(_mm256_permute2f128_pd(r2, r2, 0x01), 0xC);
+    const __m256d b2 = _mm256_permute_pd(_mm256_permute2f128_pd(r2, r2, 0x11), 0x7);
+    const __m256d v2 = _mm256_permute_pd(_mm256_permute2f128_pd(r2, r2, 0x00), 0x1);
+
+    const __m256d a3 = _mm256_permute_pd(_mm256_permute2f128_pd(r3, r3, 0x01), 0xC);
+    const __m256d b3 = _mm256_permute_pd(_mm256_permute2f128_pd(r3, r3, 0x11), 0x7);
+    const __m256d v3 = _mm256_permute_pd(_mm256_permute2f128_pd(r3, r3, 0x00), 0x1);
+
+    const __m256d f0 = _mm256_sub_pd(_mm256_mul_pd(a2, b3), _mm256_mul_pd(b2, a3));
+    const __m256d f1 = _mm256_sub_pd(_mm256_mul_pd(a1, b3), _mm256_mul_pd(b1, a3));
+    const __m256d f2 = _mm256_sub_pd(_mm256_mul_pd(a1, b2), _mm256_mul_pd(b1, a2));
+    const __m256d f3 = _mm256_sub_pd(_mm256_mul_pd(a0, b3), _mm256_mul_pd(b0, a3));
+    const __m256d f4 = _mm256_sub_pd(_mm256_mul_pd(a0, b2), _mm256_mul_pd(b0, a2));
+    const __m256d f5 = _mm256_sub_pd(_mm256_mul_pd(a0, b1), _mm256_mul_pd(b0, a1));
+
+    const __m256d signA = _mm256_set_pd(-1.0,  1.0, -1.0,  1.0);
+    const __m256d signB = _mm256_set_pd( 1.0, -1.0,  1.0, -1.0);
+
+    const __m256d inv0 = _mm256_mul_pd(_mm256_add_pd(_mm256_sub_pd(_mm256_mul_pd(v1, f0), _mm256_mul_pd(v2, f1)), _mm256_mul_pd(v3, f2)), signA);
+    const __m256d inv1 = _mm256_mul_pd(_mm256_add_pd(_mm256_sub_pd(_mm256_mul_pd(v0, f0), _mm256_mul_pd(v2, f3)), _mm256_mul_pd(v3, f4)), signB);
+    const __m256d inv2 = _mm256_mul_pd(_mm256_add_pd(_mm256_sub_pd(_mm256_mul_pd(v0, f1), _mm256_mul_pd(v1, f3)), _mm256_mul_pd(v3, f5)), signA);
+    const __m256d inv3 = _mm256_mul_pd(_mm256_add_pd(_mm256_sub_pd(_mm256_mul_pd(v0, f2), _mm256_mul_pd(v1, f4)), _mm256_mul_pd(v2, f5)), signB);
+
+    const double det = m[0] * _mm_cvtsd_f64(_mm256_castpd256_pd128(inv0))
+                     + m[1] * _mm_cvtsd_f64(_mm256_castpd256_pd128(inv1))
+                     + m[2] * _mm_cvtsd_f64(_mm256_castpd256_pd128(inv2))
+                     + m[3] * _mm_cvtsd_f64(_mm256_castpd256_pd128(inv3));
+    const __m256d invDet = _mm256_set1_pd(1.0 / det);
+
+    _mm256_storeu_pd(out + 0,  _mm256_mul_pd(inv0, invDet));
+    _mm256_storeu_pd(out + 4,  _mm256_mul_pd(inv1, invDet));
+    _mm256_storeu_pd(out + 8,  _mm256_mul_pd(inv2, invDet));
+    _mm256_storeu_pd(out + 12, _mm256_mul_pd(inv3, invDet));
+#else
+    const __m128d c0l = _mm_loadu_pd(m + 0),  c0h = _mm_loadu_pd(m + 2);
+    const __m128d c1l = _mm_loadu_pd(m + 4),  c1h = _mm_loadu_pd(m + 6);
+    const __m128d c2l = _mm_loadu_pd(m + 8),  c2h = _mm_loadu_pd(m + 10);
+    const __m128d c3l = _mm_loadu_pd(m + 12), c3h = _mm_loadu_pd(m + 14);
+
+    const __m128d r0l = _mm_unpacklo_pd(c0l, c1l), r0h = _mm_unpacklo_pd(c2l, c3l);
+    const __m128d r1l = _mm_unpackhi_pd(c0l, c1l), r1h = _mm_unpackhi_pd(c2l, c3l);
+    const __m128d r2l = _mm_unpacklo_pd(c0h, c1h), r2h = _mm_unpacklo_pd(c2h, c3h);
+    const __m128d r3l = _mm_unpackhi_pd(c0h, c1h), r3h = _mm_unpackhi_pd(c2h, c3h);
+
+    const __m128d a0l = _mm_unpacklo_pd(r0h, r0h), a0h = _mm_unpackhi_pd(r0l, r0l);
+    const __m128d b0l = _mm_unpackhi_pd(r0h, r0h), b0h = _mm_shuffle_pd(r0h, r0h, 1);
+    const __m128d v0l = _mm_shuffle_pd(r0l, r0l, 1), v0h = _mm_unpacklo_pd(r0l, r0l);
+
+    const __m128d a1l = _mm_unpacklo_pd(r1h, r1h), a1h = _mm_unpackhi_pd(r1l, r1l);
+    const __m128d b1l = _mm_unpackhi_pd(r1h, r1h), b1h = _mm_shuffle_pd(r1h, r1h, 1);
+    const __m128d v1l = _mm_shuffle_pd(r1l, r1l, 1), v1h = _mm_unpacklo_pd(r1l, r1l);
+
+    const __m128d a2l = _mm_unpacklo_pd(r2h, r2h), a2h = _mm_unpackhi_pd(r2l, r2l);
+    const __m128d b2l = _mm_unpackhi_pd(r2h, r2h), b2h = _mm_shuffle_pd(r2h, r2h, 1);
+    const __m128d v2l = _mm_shuffle_pd(r2l, r2l, 1), v2h = _mm_unpacklo_pd(r2l, r2l);
+
+    const __m128d a3l = _mm_unpacklo_pd(r3h, r3h), a3h = _mm_unpackhi_pd(r3l, r3l);
+    const __m128d b3l = _mm_unpackhi_pd(r3h, r3h), b3h = _mm_shuffle_pd(r3h, r3h, 1);
+    const __m128d v3l = _mm_shuffle_pd(r3l, r3l, 1), v3h = _mm_unpacklo_pd(r3l, r3l);
+
+    const __m128d f0l = _mm_sub_pd(_mm_mul_pd(a2l, b3l), _mm_mul_pd(b2l, a3l));
+    const __m128d f0h = _mm_sub_pd(_mm_mul_pd(a2h, b3h), _mm_mul_pd(b2h, a3h));
+    const __m128d f1l = _mm_sub_pd(_mm_mul_pd(a1l, b3l), _mm_mul_pd(b1l, a3l));
+    const __m128d f1h = _mm_sub_pd(_mm_mul_pd(a1h, b3h), _mm_mul_pd(b1h, a3h));
+    const __m128d f2l = _mm_sub_pd(_mm_mul_pd(a1l, b2l), _mm_mul_pd(b1l, a2l));
+    const __m128d f2h = _mm_sub_pd(_mm_mul_pd(a1h, b2h), _mm_mul_pd(b1h, a2h));
+    const __m128d f3l = _mm_sub_pd(_mm_mul_pd(a0l, b3l), _mm_mul_pd(b0l, a3l));
+    const __m128d f3h = _mm_sub_pd(_mm_mul_pd(a0h, b3h), _mm_mul_pd(b0h, a3h));
+    const __m128d f4l = _mm_sub_pd(_mm_mul_pd(a0l, b2l), _mm_mul_pd(b0l, a2l));
+    const __m128d f4h = _mm_sub_pd(_mm_mul_pd(a0h, b2h), _mm_mul_pd(b0h, a2h));
+    const __m128d f5l = _mm_sub_pd(_mm_mul_pd(a0l, b1l), _mm_mul_pd(b0l, a1l));
+    const __m128d f5h = _mm_sub_pd(_mm_mul_pd(a0h, b1h), _mm_mul_pd(b0h, a1h));
+
+    const __m128d signA = _mm_set_pd(-1.0,  1.0);
+    const __m128d signB = _mm_set_pd( 1.0, -1.0);
+
+    const __m128d inv0l = _mm_mul_pd(_mm_add_pd(_mm_sub_pd(_mm_mul_pd(v1l, f0l), _mm_mul_pd(v2l, f1l)), _mm_mul_pd(v3l, f2l)), signA);
+    const __m128d inv0h = _mm_mul_pd(_mm_add_pd(_mm_sub_pd(_mm_mul_pd(v1h, f0h), _mm_mul_pd(v2h, f1h)), _mm_mul_pd(v3h, f2h)), signA);
+    const __m128d inv1l = _mm_mul_pd(_mm_add_pd(_mm_sub_pd(_mm_mul_pd(v0l, f0l), _mm_mul_pd(v2l, f3l)), _mm_mul_pd(v3l, f4l)), signB);
+    const __m128d inv1h = _mm_mul_pd(_mm_add_pd(_mm_sub_pd(_mm_mul_pd(v0h, f0h), _mm_mul_pd(v2h, f3h)), _mm_mul_pd(v3h, f4h)), signB);
+    const __m128d inv2l = _mm_mul_pd(_mm_add_pd(_mm_sub_pd(_mm_mul_pd(v0l, f1l), _mm_mul_pd(v1l, f3l)), _mm_mul_pd(v3l, f5l)), signA);
+    const __m128d inv2h = _mm_mul_pd(_mm_add_pd(_mm_sub_pd(_mm_mul_pd(v0h, f1h), _mm_mul_pd(v1h, f3h)), _mm_mul_pd(v3h, f5h)), signA);
+    const __m128d inv3l = _mm_mul_pd(_mm_add_pd(_mm_sub_pd(_mm_mul_pd(v0l, f2l), _mm_mul_pd(v1l, f4l)), _mm_mul_pd(v2l, f5l)), signB);
+    const __m128d inv3h = _mm_mul_pd(_mm_add_pd(_mm_sub_pd(_mm_mul_pd(v0h, f2h), _mm_mul_pd(v1h, f4h)), _mm_mul_pd(v2h, f5h)), signB);
+
+    const double det = m[0] * _mm_cvtsd_f64(inv0l)
+                     + m[1] * _mm_cvtsd_f64(inv1l)
+                     + m[2] * _mm_cvtsd_f64(inv2l)
+                     + m[3] * _mm_cvtsd_f64(inv3l);
+    const __m128d invDet = _mm_set1_pd(1.0 / det);
+
+    _mm_storeu_pd(out + 0,  _mm_mul_pd(inv0l, invDet));
+    _mm_storeu_pd(out + 2,  _mm_mul_pd(inv0h, invDet));
+    _mm_storeu_pd(out + 4,  _mm_mul_pd(inv1l, invDet));
+    _mm_storeu_pd(out + 6,  _mm_mul_pd(inv1h, invDet));
+    _mm_storeu_pd(out + 8,  _mm_mul_pd(inv2l, invDet));
+    _mm_storeu_pd(out + 10, _mm_mul_pd(inv2h, invDet));
+    _mm_storeu_pd(out + 12, _mm_mul_pd(inv3l, invDet));
+    _mm_storeu_pd(out + 14, _mm_mul_pd(inv3h, invDet));
+#endif
+}
+
+} // namespace detail
+#endif
 
 TEMPLATE_TYPENAME_T class Vec3;
 TEMPLATE_TYPENAME_T class Vec4;
@@ -357,6 +576,16 @@ public:
     explicit operator const T &() const { return  m00; }
     explicit operator       T &()       { return  m00; }
 };
+#ifdef VGM_USES_TEMPLATE
+#if defined(__SSE2__)
+template<> inline Mat4<double> Mat4<double>::operator*(const Mat4<double>& m) const {
+    Mat4<double> res;
+    detail::mul_mat4_f64(&m00, &m.m00, &res.m00);
+    return res;
+}
+#endif
+#endif
+
 // cast / conversion
 //////////////////////////
 TEMPLATE_TYPENAME_T inline VEC2_T::Vec2(const VEC3_T& v) : VEC2_T{ v.x, v.y } {}
@@ -476,13 +705,17 @@ TEMPLATE_TYPENAME_T inline MAT3_T inverse(MAT3_T const &m) {
                   - (M(10,22) - M(20,12)),   (M(00,22) - M(20,02)), - (M(00,12) - M(10,02)),
                     (M(10,21) - M(20,11)), - (M(00,21) - M(20,01)),   (M(00,11) - M(10,01))) * invDet; } // ==> "operator *" is faster
 TEMPLATE_TYPENAME_T inline MAT4_T inverse(MAT4_T const &m) {
+#if defined(__SSE2__) && !defined(VGM_USES_TEMPLATE)
+    MAT4_T res;
+    detail::inverse_mat4_f32(&m.m00, &res.m00);
+    return res;
+#else
     const T c0 = M(22,33) - M(32,23);   VEC4_T f0(c0, c0, M(12,33) - M(32,13), M(12,23) - M(22,13));
     const T c1 = M(21,33) - M(31,23);   VEC4_T f1(c1, c1, M(11,33) - M(31,13), M(11,23) - M(21,13));
     const T c2 = M(21,32) - M(31,22);   VEC4_T f2(c2, c2, M(11,32) - M(31,12), M(11,22) - M(21,12));
     const T c3 = M(20,33) - M(30,23);   VEC4_T f3(c3, c3, M(10,33) - M(30,13), M(10,23) - M(20,13));
     const T c4 = M(20,32) - M(30,22);   VEC4_T f4(c4, c4, M(10,32) - M(30,12), M(10,22) - M(20,12));
     const T c5 = M(20,31) - M(30,21);   VEC4_T f5(c5, c5, M(10,31) - M(30,11), M(10,21) - M(20,11));
-#undef M
     VEC4_T v0(m.m10, m.m00, m.m00, m.m00);
     VEC4_T v1(m.m11, m.m01, m.m01, m.m01);
     VEC4_T v2(m.m12, m.m02, m.m02, m.m02);
@@ -495,7 +728,22 @@ TEMPLATE_TYPENAME_T inline MAT4_T inverse(MAT4_T const &m) {
                (v0 * f2 - v1 * f4 + v2 * f5) * -signV);
             
     VEC4_T v0r0(m.v[0] * VEC4_T(inv.m00, inv.m10, inv.m20, inv.m30));
-    return inv * (T(1) / (v0r0.x + v0r0.y + v0r0.z + v0r0.w)); }// 1/determinant ==> "operator *" is faster
+    return inv * (T(1) / (v0r0.x + v0r0.y + v0r0.z + v0r0.w));
+#endif
+}// 1/determinant ==> "operator *" is faster
+#undef M
+#if defined(__SSE2__) && defined(VGM_USES_TEMPLATE)
+inline Mat4<float> inverse(Mat4<float> const &m) {
+    Mat4<float> res;
+    detail::inverse_mat4_f32(&m.m00, &res.m00);
+    return res;
+}
+inline Mat4<double> inverse(Mat4<double> const &m) {
+    Mat4<double> res;
+    detail::inverse_mat4_f64(&m.m00, &res.m00);
+    return res;
+}
+#endif
 // external operators
 //////////////////////////
 TEMPLATE_TYPENAME_T inline VEC2_T operator*(const T s, const VEC2_T& v) {  return v * s; }
