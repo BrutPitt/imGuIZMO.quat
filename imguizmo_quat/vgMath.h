@@ -116,7 +116,6 @@ inline void inverse_mat4_f32(const float* m, float* out) {
     __m128 r1 = _mm_loadu_ps(m + 4);
     __m128 r2 = _mm_loadu_ps(m + 8);
     __m128 r3 = _mm_loadu_ps(m + 12);
-    const __m128 c0 = r0;
     _MM_TRANSPOSE4_PS(r0, r1, r2, r3);
 
     const __m128 a0 = _mm_shuffle_ps(r0, r0, _MM_SHUFFLE(1, 1, 2, 2));
@@ -150,13 +149,11 @@ inline void inverse_mat4_f32(const float* m, float* out) {
     const __m128 inv2 = _mm_mul_ps(_mm_add_ps(_mm_sub_ps(_mm_mul_ps(v0, f1), _mm_mul_ps(v1, f3)), _mm_mul_ps(v3, f5)), signA);
     const __m128 inv3 = _mm_mul_ps(_mm_add_ps(_mm_sub_ps(_mm_mul_ps(v0, f2), _mm_mul_ps(v1, f4)), _mm_mul_ps(v2, f5)), signB);
 
-    const __m128 row0_lo = _mm_unpacklo_ps(inv0, inv1);
-    const __m128 row0_hi = _mm_unpacklo_ps(inv2, inv3);
-    const __m128 row0 = _mm_movelh_ps(row0_lo, row0_hi);
-    const __m128 prod = _mm_mul_ps(c0, row0);
-    alignas(16) float p[4];
-    _mm_store_ps(p, prod);
-    const __m128 invDet = _mm_set1_ps(1.0f / (p[0] + p[1] + p[2] + p[3]));
+    const float det = m[0] * _mm_cvtss_f32(inv0)
+                    + m[1] * _mm_cvtss_f32(inv1)
+                    + m[2] * _mm_cvtss_f32(inv2)
+                    + m[3] * _mm_cvtss_f32(inv3);
+    const __m128 invDet = _mm_set1_ps(1.0f / det);
 
     _mm_storeu_ps(out + 0,  _mm_mul_ps(inv0, invDet));
     _mm_storeu_ps(out + 4,  _mm_mul_ps(inv1, invDet));
@@ -211,13 +208,11 @@ inline void inverse_mat4_f64(const double* m, double* out) {
     const __m256d inv2 = _mm256_mul_pd(_mm256_add_pd(_mm256_sub_pd(_mm256_mul_pd(v0, f1), _mm256_mul_pd(v1, f3)), _mm256_mul_pd(v3, f5)), signA);
     const __m256d inv3 = _mm256_mul_pd(_mm256_add_pd(_mm256_sub_pd(_mm256_mul_pd(v0, f2), _mm256_mul_pd(v1, f4)), _mm256_mul_pd(v2, f5)), signB);
 
-    const __m128d r0_lo = _mm_unpacklo_pd(_mm256_castpd256_pd128(inv0), _mm256_castpd256_pd128(inv1));
-    const __m128d r0_hi = _mm_unpacklo_pd(_mm256_castpd256_pd128(inv2), _mm256_castpd256_pd128(inv3));
-    const __m256d row0 = _mm256_insertf128_pd(_mm256_castpd128_pd256(r0_lo), r0_hi, 1);
-    const __m256d prod = _mm256_mul_pd(c0, row0);
-    alignas(32) double p[4];
-    _mm256_store_pd(p, prod);
-    const __m256d invDet = _mm256_set1_pd(1.0 / (p[0] + p[1] + p[2] + p[3]));
+    const double det = m[0] * _mm_cvtsd_f64(_mm256_castpd256_pd128(inv0))
+                     + m[1] * _mm_cvtsd_f64(_mm256_castpd256_pd128(inv1))
+                     + m[2] * _mm_cvtsd_f64(_mm256_castpd256_pd128(inv2))
+                     + m[3] * _mm_cvtsd_f64(_mm256_castpd256_pd128(inv3));
+    const __m256d invDet = _mm256_set1_pd(1.0 / det);
 
     _mm256_storeu_pd(out + 0,  _mm256_mul_pd(inv0, invDet));
     _mm256_storeu_pd(out + 4,  _mm256_mul_pd(inv1, invDet));
@@ -275,12 +270,11 @@ inline void inverse_mat4_f64(const double* m, double* out) {
     const __m128d inv3l = _mm_mul_pd(_mm_add_pd(_mm_sub_pd(_mm_mul_pd(v0l, f2l), _mm_mul_pd(v1l, f4l)), _mm_mul_pd(v2l, f5l)), signB);
     const __m128d inv3h = _mm_mul_pd(_mm_add_pd(_mm_sub_pd(_mm_mul_pd(v0h, f2h), _mm_mul_pd(v1h, f4h)), _mm_mul_pd(v2h, f5h)), signB);
 
-    const __m128d pl = _mm_mul_pd(c0l, _mm_unpacklo_pd(inv0l, inv1l));
-    const __m128d ph = _mm_mul_pd(c0h, _mm_unpacklo_pd(inv2l, inv3l));
-    alignas(16) double p[4];
-    _mm_store_pd(p + 0, pl);
-    _mm_store_pd(p + 2, ph);
-    const __m128d invDet = _mm_set1_pd(1.0 / (p[0] + p[1] + p[2] + p[3]));
+    const double det = m[0] * _mm_cvtsd_f64(inv0l)
+                     + m[1] * _mm_cvtsd_f64(inv1l)
+                     + m[2] * _mm_cvtsd_f64(inv2l)
+                     + m[3] * _mm_cvtsd_f64(inv3l);
+    const __m128d invDet = _mm_set1_pd(1.0 / det);
 
     _mm_storeu_pd(out + 0,  _mm_mul_pd(inv0l, invDet));
     _mm_storeu_pd(out + 2,  _mm_mul_pd(inv0h, invDet));
